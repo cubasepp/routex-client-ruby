@@ -2,6 +2,7 @@
 
 require "base64"
 require "json"
+require_relative "account_reference"
 require_relative "client_core"
 require_relative "discovery"
 require_relative "response"
@@ -15,7 +16,8 @@ module Routex
   # A service call returns either a Result or an interrupt. Resolve interrupts
   # with respond_*/confirm_* and repeat until #result? is true:
   #
-  #   response = client.accounts(ticket, credentials: credentials, fields: %w[iban])
+  #   response = client.accounts(ticket, credentials: credentials,
+  #                              fields: [Routex::Client::AccountField::IBAN])
   #   until response.result?
   #     response =
   #       case response
@@ -44,9 +46,28 @@ module Routex
       accounts: "accounts",
       balances: "balances",
       transactions: "transactions",
+      standing_orders: "standing-orders",
       transfer: "transfer",
       collect_payment: "collect-payment"
     }.freeze
+
+    # Values for the accounts service's `fields:`.
+    module AccountField
+      IBAN = "Iban"
+      NUMBER = "Number"
+      MASKED_PAN = "MaskedPan"
+      BIC = "Bic"
+      BANK_CODE = "BankCode"
+      CURRENCY = "Currency"
+      NAME = "Name"
+      DISPLAY_NAME = "DisplayName"
+      OWNER_NAME = "OwnerName"
+      PRODUCT_NAME = "ProductName"
+      STATUS = "Status"
+      TYPE = "Type"
+      ALL = [IBAN, NUMBER, MASKED_PAN, BIC, BANK_CODE, CURRENCY, NAME, DISPLAY_NAME,
+             OWNER_NAME, PRODUCT_NAME, STATUS, TYPE].freeze
+    end
 
     module PaymentProduct
       ALL = %w[
@@ -93,21 +114,37 @@ module Routex
       end
     end
 
-    def accounts(ticket, credentials:, session: nil, recurring_consents: false,
-                 fields: nil, filter: nil)
+    # accounts, balances and transactions take either `credentials:` or the
+    # `connection_data:` of an earlier Result. With `connection_data:` the service
+    # cannot ask the user anything: where it would need to, it raises
+    # InterruptError instead of returning a Dialog or Redirect. Recover by running
+    # the user through a request with `credentials:` and persisting the
+    # connection data its Result returns.
+    def accounts(ticket, credentials: nil, connection_data: nil, session: nil,
+                 recurring_consents: false, fields: nil, filter: nil)
       call(ticket, "accounts/service",
-           service_body(credentials, session, recurring_consents,
-                        fields: fields || [], filter: filter))
+           access_body(credentials, connection_data, session, recurring_consents,
+                       fields: fields || [], filter: filter))
     end
 
-    def balances(ticket, credentials:, accounts:, session: nil, recurring_consents: false)
+    # `accounts:` is a list of account references; see AccountReference.
+    def balances(ticket, accounts:, credentials: nil, connection_data: nil, session: nil,
+                 recurring_consents: false)
       call(ticket, "balances/service",
-           service_body(credentials, session, recurring_consents, accounts: accounts))
+           access_body(credentials, connection_data, session, recurring_consents,
+                       accounts: accounts.map { |account| AccountReference.normalize(account) }))
     end
 
-    def transactions(ticket, credentials:, session: nil, recurring_consents: false)
+    def transactions(ticket, credentials: nil, connection_data: nil, session: nil, recurring_consents: false)
       call(ticket, "transactions/service",
-           service_body(credentials, session, recurring_consents))
+           access_body(credentials, connection_data, session, recurring_consents))
+    end
+
+    # Standing orders always need credentials; there is no connection_data variant.
+    def standing_orders(ticket, credentials:, session: nil, recurring_consents: false)
+      raise ArgumentError, "credentials must be given" if credentials.nil?
+
+      call(ticket, "standing-orders/service", service_body(credentials, session, recurring_consents))
     end
 
     def collect_payment(ticket, credentials:, account: nil, session: nil, recurring_consents: false)
@@ -149,6 +186,22 @@ module Routex
         credentials: credentials,
         session: session && Base64.strict_encode64(session),
         recurringConsents: recurring_consents || false
+      }.merge(compact(extra))
+    end
+
+    # With connection data there are no credentials and no recurringConsents:
+    # the consent is the one the connection data carries.
+    def access_body(credentials, connection_data, session, recurring_consents, **extra)
+      if credentials
+        raise ArgumentError, "credentials and connection_data are mutually exclusive" if connection_data
+
+        return service_body(credentials, session, recurring_consents, **extra)
+      end
+      raise ArgumentError, "either credentials or connection_data must be given" if connection_data.nil?
+
+      {
+        connectionData: Base64.strict_encode64(connection_data),
+        session: session && Base64.strict_encode64(session)
       }.merge(compact(extra))
     end
 

@@ -19,6 +19,7 @@ require_relative "routex/ticket"
 require_relative "routex/ticket_issuer"
 require_relative "routex/discovery"
 require_relative "routex/response"
+require_relative "routex/account_reference"
 require_relative "routex/client"
 require_relative "routex/refresh_client"
 
