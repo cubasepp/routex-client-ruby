@@ -38,7 +38,17 @@ class SettlementTest < Minitest::Test
     assert_equal :post, request[:method]
     assert_equal "https://integration.yaxi.tech/key-settlement", request[:url]
     assert_equal "application/vnd.yaxi.v5", request[:headers]["accept"]
-    assert_equal Base64.strict_encode64(subject.client_public_key), JSON.parse(request[:body])["publicKey"]
+    assert_equal Base64.strict_encode64(subject.client_public_key.to_bytes), JSON.parse(request[:body])["publicKey"]
+  end
+
+  # Mirrors routex-client-lua 0.5.1's "Key settlement sends the public key with its version".
+  def test_sends_a_v2_public_key_with_its_version
+    transport = StubTransport.new { ok("{}") }
+    settlement(transport).settle rescue Routex::MalformedSettlementResponse
+
+    payload = JSON.parse(transport.requests.first[:body])
+    assert_equal 2, payload["version"]
+    assert_equal 1216, Base64.strict_decode64(payload["publicKey"]).bytesize
   end
 
   def test_forwards_extra_headers

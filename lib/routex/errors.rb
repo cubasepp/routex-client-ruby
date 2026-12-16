@@ -9,6 +9,16 @@ module Routex
 
   module ChaChaBox
     class DecryptError < Routex::Error; end
+
+    # The box starts with a version byte the recipient key does not accept.
+    class UnsupportedVersionError < DecryptError
+      attr_reader :version
+
+      def initialize(version)
+        @version = version
+        super(format("unsupported chacha box version 0x%02x", version))
+      end
+    end
   end
 
   # Attestation and key-settlement failures. Every one of these means the client

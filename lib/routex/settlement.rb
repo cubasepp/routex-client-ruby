@@ -38,7 +38,7 @@ module Routex
     def settled? = !@settled.nil?
     def session_id = @settled&.session_id
     def system_version = @settled&.system_version
-    def client_public_key = @client_keys.public
+    def client_public_key = @client_keys.public_key
 
     # Idempotent and thread-safe: only the first caller performs the handshake.
     def settle(extra_headers = {})
@@ -49,7 +49,7 @@ module Routex
           method: :post,
           url: join_url(@base_url, @path),
           headers: { "accept" => MEDIA_TYPE, "content-type" => "application/json" }.merge(extra_headers),
-          body: JSON.generate(publicKey: Base64.strict_encode64(@client_keys.public))
+          body: request_body
         )
         raise ErrorDispatcher.dispatch(response.status, response.body) if response.status >= 400
 
@@ -66,6 +66,13 @@ module Routex
     def unseal(ciphertext) = ChaChaBox.unseal(@client_keys, ciphertext)
 
     private
+
+    # The version tells the service which ChaChaBox construction to seal with;
+    # a V2 public key is the X25519 key followed by the ML-KEM-768 key.
+    def request_body
+      public_key = @client_keys.public_key
+      JSON.generate(publicKey: Base64.strict_encode64(public_key.to_bytes), version: public_key.version)
+    end
 
     # Verification order matches the Kotlin client exactly: attestation, then the
     # ChaChaBox binding, then the system-version signature, then the measurement
@@ -91,14 +98,26 @@ module Routex
         raise MeasurementMismatch, "system-version measurement does not match the attested launch measurement"
       end
 
-      payload = JSON.parse(ChaChaBox.unseal(@client_keys, chacha_box))
+      payload = JSON.parse(unseal_settlement_box(chacha_box))
       Result.new(
-        server_public_key: Base64.strict_decode64(payload.fetch("publicKey")),
+        server_public_key: decode_server_public_key(payload.fetch("publicKey")),
         session_id: payload.fetch("sessionId"),
         system_version: entry
       )
     rescue KeyError, JSON::ParserError => e
       raise MalformedSettlementResponse, "malformed settlement response: #{e.message}"
+    end
+
+    def unseal_settlement_box(chacha_box)
+      ChaChaBox.unseal(@client_keys, chacha_box)
+    rescue ChaChaBox::DecryptError => e
+      raise KeySettlementError, "chacha box decryption failed: #{e.message}"
+    end
+
+    def decode_server_public_key(encoded)
+      ChaChaBox::PublicKey.from_bytes(Base64.strict_decode64(encoded))
+    rescue ArgumentError => e
+      raise MalformedSettlementResponse, "sealed payload publicKey is invalid: #{e.message}"
     end
 
     def parse_response(bytes)
