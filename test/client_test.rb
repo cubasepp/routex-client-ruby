@@ -117,6 +117,83 @@ class ClientTest < Minitest::Test
     refute body.key?("requestedExecutionDate")
   end
 
+  def test_standing_orders_posts_to_the_service_path
+    @client.standing_orders(@ticket, credentials: @credentials)
+
+    assert_equal "standing-orders/service", last[:path]
+    assert_equal %w[credentials session recurringConsents].sort, body.keys.sort
+  end
+
+  def test_standing_orders_requires_credentials
+    assert_raises(ArgumentError) { @client.standing_orders(@ticket, credentials: nil) }
+    assert_empty @core.calls
+  end
+
+  def test_standing_orders_interrupt_endpoints
+    @client.respond_standing_orders(@ticket, "ctx", "123456")
+    assert_equal "standing-orders/response", last[:path]
+    @client.confirm_standing_orders(@ticket, "ctx")
+    assert_equal "standing-orders/confirmation", last[:path]
+    assert_equal "ctx", Base64.strict_decode64(body["context"])
+  end
+
+  # Mirrors routex-client-lua's _prepareAccessData: connectionData at the top
+  # level, an explicit null session, and no credentials or recurringConsents.
+  def test_access_services_accept_connection_data_instead_of_credentials
+    @client.accounts(@ticket, connection_data: "raw-consent", fields: [Routex::Client::AccountField::MASKED_PAN])
+
+    assert_equal "raw-consent", Base64.strict_decode64(body["connectionData"])
+    assert body.key?("session")
+    assert_nil body["session"]
+    refute body.key?("credentials")
+    refute body.key?("recurringConsents")
+    assert_equal ["MaskedPan"], body["fields"]
+  end
+
+  def test_connection_data_carries_the_session
+    @client.transactions(@ticket, connection_data: "raw-consent", session: "raw-session")
+
+    assert_equal %w[connectionData session].sort, body.keys.sort
+    assert_equal "raw-session", Base64.strict_decode64(body["session"])
+  end
+
+  { accounts: {}, balances: { accounts: [{ iban: "DE02" }] }, transactions: {} }.each do |service, extra|
+    define_method(:"test_#{service}_rejects_credentials_together_with_connection_data") do
+      error = assert_raises(ArgumentError) do
+        @client.public_send(service, @ticket, credentials: @credentials, connection_data: "x", **extra)
+      end
+      assert_match(/mutually exclusive/, error.message)
+      assert_empty @core.calls
+    end
+
+    define_method(:"test_#{service}_rejects_neither_credentials_nor_connection_data") do
+      error = assert_raises(ArgumentError) { @client.public_send(service, @ticket, **extra) }
+      assert_match(/must be given/, error.message)
+    end
+  end
+
+  def test_balances_maps_account_references
+    @client.balances(@ticket, connection_data: "x", accounts: [
+                       { iban: "DE02", currency: "EUR" },
+                       { number: "0000202051" },
+                       { masked_pan: "5555 **** **** 4444", currency: "EUR" }
+                     ])
+
+    assert_equal [
+      { "iban" => "DE02", "currency" => "EUR" },
+      { "number" => "0000202051" },
+      { "maskedPan" => "5555 **** **** 4444", "currency" => "EUR" }
+    ], body["accounts"]
+  end
+
+  def test_balances_rejects_ambiguous_account_references
+    assert_raises(ArgumentError) { @client.balances(@ticket, credentials: @credentials, accounts: [{ currency: "EUR" }]) }
+    assert_raises(ArgumentError) do
+      @client.balances(@ticket, credentials: @credentials, accounts: [{ iban: "DE02", masked_pan: "5555" }])
+    end
+    assert_raises(ArgumentError) { @client.balances(@ticket, credentials: @credentials, accounts: [{ bban: "1" }]) }
+  end
+
   # The interrupt endpoints are /response and /confirmation, and the context
   # goes back Base64-encoded.
   def test_respond_posts_the_context_and_answer

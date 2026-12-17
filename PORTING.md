@@ -24,7 +24,16 @@ crypto primitives against BouncyCastle and running them on fixed inputs.
 - **`Crypto`** — SHA-256, BLAKE2b (any length), HKDF-BLAKE2b-512,
   ChaCha20-Poly1305, X25519, Ed25519, raw-scalar-to-DER ECDSA. Pinned to RFC
   vectors and to BouncyCastle.
-- **`ChaChaBox`** — seal/unseal. Byte-compatible with upstream.
+- **`ChaChaBox`** — seal/unseal, V1 (X25519) and V2 (hybrid X25519 +
+  ML-KEM-768), with the leading version byte upstream added in Kotlin 0.9.1 /
+  Lua 0.5.1. V1 is byte-compatible with BouncyCastle; V2 opens boxes sealed by
+  YAXI's reference implementation. The client always generates V2 keys and a V2
+  key refuses V1 boxes as a downgrade.
+- **`Crypto::MlKem768` / `Crypto::Keccak`** — ML-KEM-768 (FIPS 203) and the
+  SHAKE sponge in pure Ruby, ported from `ml_kem_768.lua`. OpenSSL only has
+  ML-KEM from 3.5, and Ruby's `OpenSSL::Digest` cannot squeeze a XOF. Keccak
+  keeps lanes as 32-bit halves so they stay fixnums; key generation,
+  encapsulation and decapsulation take roughly 7, 8 and 11 ms each.
 - **`AttestationReport`** — full SEV-SNP report parser, including the
   Milan/Genoa vs Turin TCB layout split and the pre-v3 CHIP_ID heuristic. Ported
   tests from upstream's `AttestationReportParserTest` pass against the same fixture.
@@ -41,6 +50,10 @@ crypto primitives against BouncyCastle and running them on fixed inputs.
 - **`ClientCore`** — per-ticket settlement caching, header assembly, sealed
   request/response, trace-id unsealing.
 - **`TicketIssuer`** — HS256 JWT tickets for all five services.
+- **Service layer at upstream Lua 0.5.1 / Kotlin 0.9.1** — standing orders,
+  `connection_data:` as an alternative to `credentials:` for accounts, balances
+  and transactions, `number` / `masked_pan` account references, and the trace
+  id reset before every request.
 
 ## Not done
 
@@ -88,6 +101,19 @@ three things that had been guessed from the Kotlin source:
   Reading the wrong one breaks the interrupt loop on the first round.
 - The confirm endpoint is `<service>/confirmation`, not `<service>/context`, and
   `registerRedirectUri` posts to `redirects` and reads back `redirectUrl`.
+
+## Upstream sync log
+
+| Date | Synced to | Notes |
+|---|---|---|
+| 2026-09 | Kotlin 0.8.0, Lua 0.3.0 | initial port |
+| 2026-12 | Kotlin 0.9.1, Lua 0.5.1, npm `routex-client` 0.9.0 | ML-KEM, standing orders, connection data, masked PAN |
+
+Not taken over: npm `routex-client` 0.9.0 replaces `balances`' `accounts` list
+with a single `account` and drops `missingAccounts`. Neither the Lua nor the
+Kotlin client has released that yet; their online tests only note that the API
+now answers an unknown account with `NotFound`. `balances` keeps `accounts:`
+until they do. The pinned constants below were unchanged upstream as of this sync.
 
 ## The maintenance problem
 

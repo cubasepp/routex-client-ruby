@@ -34,7 +34,10 @@ module Routex
     def system_version_for(ticket_id) = @settlements[ticket_id]&.system_version
 
     # A ticket-less call (public search) still needs a ticket id for routing.
+    # #trace_id is reset first, so after a request that got no response it is
+    # nil rather than the previous request's.
     def request(ticket:, path:, body: nil)
+      @trace_id = nil
       ticket_id = ticket ? ticket.id : SecureRandom.uuid
       settlement = settlement_for(ticket_id)
       settled = settlement.settle(settlement_headers(ticket_id))

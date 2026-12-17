@@ -2,6 +2,7 @@
 
 require "base64"
 require "json"
+require_relative "account_reference"
 require_relative "client_core"
 require_relative "discovery"
 require_relative "errors"
@@ -68,7 +69,8 @@ module Routex
     end
 
     def balances(ticket, connection_data:, accounts:, session: nil)
-      call(ticket, "balances/non-interactive", connection_data, session, accounts: accounts)
+      call(ticket, "balances/non-interactive", connection_data, session,
+           accounts: accounts.map { |account| AccountReference.normalize(account) })
     end
 
     # The account and period come from the ticket, not from here.

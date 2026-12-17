@@ -4,6 +4,7 @@ require "openssl"
 require "securerandom"
 require_relative "errors"
 require_relative "crypto/blake2b"
+require_relative "crypto/ml_kem768"
 
 module Routex
   # Platform crypto surface consumed by settlement verification. Every function
@@ -28,15 +29,17 @@ module Routex
       Blake2b.digest(message, out_len)
     end
 
-    # HKDF (RFC 5869) over BLAKE2b-512 with an empty salt.
+    # HKDF (RFC 5869) over BLAKE2b-512. The salt defaults to empty (ChaChaBox V1);
+    # V2 salts with "chacha_box_ietf/v2".
     #
     # OpenSSL::KDF.hkdf cannot be used here: OpenSSL 3's HKDF is restricted to the
     # digests registered with its KDF provider and rejects BLAKE2b512. HMAC over
     # BLAKE2b512 is available, so extract-and-expand is done explicitly. This is
     # the same construction as BouncyCastle's HKDFBytesGenerator(Blake2bDigest(512)).
-    def hkdf_blake2b512(ikm, info, length)
+    def hkdf_blake2b512(ikm, info, length, salt: "")
       md = OpenSSL::Digest.new("BLAKE2b512")
-      prk = OpenSSL::HMAC.digest(md, "\x00" * md.digest_length, ikm)
+      salt = "\x00" * md.digest_length if salt.empty?
+      prk = OpenSSL::HMAC.digest(md, salt, ikm)
       okm = +""
       block = +""
       counter = 1
@@ -102,6 +105,9 @@ module Routex
         OpenSSL::ASN1::Integer.new(OpenSSL::BN.new(s_big_endian, 2))
       ]).to_der
     end
+
+    def sha3_256(bytes) = OpenSSL::Digest.digest("SHA3-256", bytes)
+    def sha3_512(bytes) = OpenSSL::Digest.digest("SHA3-512", bytes)
 
     def secure_compare(a, b)
       return false unless a.bytesize == b.bytesize
